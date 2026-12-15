@@ -335,3 +335,6 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ---
 
 **Made for healthcare professionals to streamline inter-departmental communication and patient care coordination.**
+## License
+
+MIT — see [LICENSE](LICENSE).
