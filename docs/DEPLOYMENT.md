@@ -385,4 +385,4 @@ sudo crontab -e
    - Use CDN for static content
    - Monitor database queries
 
-For additional help, check the [troubleshooting section](README.md#troubleshooting) in the main README.
+For additional help, check the [troubleshooting section](../README.md#troubleshooting) in the main README.
