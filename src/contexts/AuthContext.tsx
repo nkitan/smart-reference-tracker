@@ -1,17 +1,28 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
-import { User, Session, AuthError } from '@supabase/supabase-js'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import type { User, Session } from '@supabase/supabase-js'
+import { useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
+import { extractErrorMessage } from '@/utils/error-handling'
 
 interface AuthContextType {
   user: User | null
   session: Session | null
   loading: boolean
   error: string | null
-  signIn: (email: string, password: string) => Promise<{ error?: string | AuthError | null }>
-  signUp: (email: string, password: string, name: string, departmentId: number, phoneNumber?: string) => Promise<{ error?: string | AuthError | null, data?: { user: User | null; session: Session | null } }>
+  signIn: (email: string, password: string) => Promise<{ error: string | null }>
+  signUp: (
+    email: string,
+    password: string,
+    name: string,
+    departmentId: number,
+    phoneNumber?: string,
+  ) => Promise<{
+    error: string | null
+    data?: { user: User | null; session: Session | null }
+  }>
   signOut: () => Promise<void>
   refreshSession: () => Promise<void>
   clearError: () => void
@@ -20,6 +31,15 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
+function isExpiredSessionMessage(message: string): boolean {
+  const lower = message.toLowerCase()
+  return (
+    lower.includes('expired') ||
+    lower.includes('invalid jwt') ||
+    lower.includes('refresh token')
+  )
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
@@ -27,140 +47,164 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [isSessionExpired, setIsSessionExpired] = useState(false)
   const router = useRouter()
+  const queryClient = useQueryClient()
 
-  // Clear error state
-  const clearError = () => setError(null)
+  const clearError = useCallback(() => setError(null), [])
 
-  // Function to refresh the session
-  const refreshSession = async () => {
+  const refreshSession = useCallback(async () => {
     try {
       setIsSessionExpired(false)
-      const { data, error } = await supabase.auth.refreshSession()
-      if (error) {
-        console.error('Session refresh error:', error)
-        setError(error.message)
-        
-        // Check if this is an expired session
-        if (error.message.includes('expired') || error.message.includes('invalid')) {
+      const { data, error: refreshError } = await supabase.auth.refreshSession()
+      if (refreshError) {
+        const message = extractErrorMessage(refreshError)
+        setError(message)
+        if (isExpiredSessionMessage(refreshError.message)) {
           setIsSessionExpired(true)
         }
         return
       }
-      
+
       setSession(data.session)
       setUser(data.session?.user ?? null)
     } catch (err: unknown) {
-      const message = err && typeof err === 'object' && 'message' in err ? (err as { message?: string }).message || 'Session refresh failed' : 'Session refresh failed'
-      console.error('Session refresh exception:', err)
-      setError(message)
+      setError(extractErrorMessage(err))
     }
-  }
+  }, [])
 
   // Set up periodic session refresh (every 10 minutes)
   useEffect(() => {
-    if (session) {
-      const refreshIntervalId = setInterval(() => {
-        refreshSession()
-      }, 10 * 60 * 1000) // 10 minutes
-      
-      return () => clearInterval(refreshIntervalId)
-    }
-  }, [session])
+    if (!session) return
+
+    const refreshIntervalId = setInterval(() => {
+      void refreshSession()
+    }, 10 * 60 * 1000)
+
+    return () => clearInterval(refreshIntervalId)
+  }, [session, refreshSession])
 
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
-      if (error) {
-        console.error('Get session error:', error)
-        setError(error.message)
-      }
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
-    })
+    let active = true
 
-    // Listen for auth changes
+    supabase.auth
+      .getSession()
+      .then(({ data: { session: initialSession }, error: sessionError }) => {
+        if (!active) return
+        if (sessionError) {
+          setError(extractErrorMessage(sessionError))
+        }
+        setSession(initialSession)
+        setUser(initialSession?.user ?? null)
+        setLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (!active) return
+        setError(extractErrorMessage(err))
+        setLoading(false)
+      })
+
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
-      setSession(session)
-      setUser(session?.user ?? null)
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!active) return
+      setSession(nextSession)
+      setUser(nextSession?.user ?? null)
       setLoading(false)
-      
-      // Route to appropriate page based on auth state
+
       if (event === 'SIGNED_IN') {
         router.refresh()
       } else if (event === 'SIGNED_OUT') {
+        queryClient.clear()
         router.push('/login')
       } else if (event === 'TOKEN_REFRESHED') {
         setIsSessionExpired(false)
       }
     })
 
-    return () => subscription.unsubscribe()
-  }, [router])
-
-  const signIn = async (email: string, password: string) => {
-    clearError()
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      })
-      
-      if (error) {
-        setError(error.message)
-        return { error }
-      }
-      
-      setIsSessionExpired(false)
-      return { error: null }
-    } catch (err: unknown) {
-      const message = err && typeof err === 'object' && 'message' in err ? (err as { message?: string }).message || 'Sign in failed' : 'Sign in failed'
-      setError(message)
-      return { error: message }
+    return () => {
+      active = false
+      subscription.unsubscribe()
     }
-  }
+  }, [router, queryClient])
 
-  const signUp = async (email: string, password: string, name: string, departmentId: number, phoneNumber?: string) => {
-    clearError()
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          data: {
-            name,
-            department_id: departmentId,
-            phone_number: phoneNumber || null,
+  const signIn = useCallback(
+    async (email: string, password: string): Promise<{ error: string | null }> => {
+      clearError()
+      try {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        })
+
+        if (signInError) {
+          const message = extractErrorMessage(signInError)
+          setError(message)
+          return { error: message }
+        }
+
+        setIsSessionExpired(false)
+        return { error: null }
+      } catch (err: unknown) {
+        const message = extractErrorMessage(err)
+        setError(message)
+        return { error: message }
+      }
+    },
+    [clearError],
+  )
+
+  const signUp = useCallback(
+    async (
+      email: string,
+      password: string,
+      name: string,
+      departmentId: number,
+      phoneNumber?: string,
+    ) => {
+      clearError()
+      try {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              name: name.trim(),
+              department_id: departmentId,
+              phone_number: phoneNumber?.trim() || null,
+            },
           },
-        },
-      })
+        })
 
-      if (error) {
-        setError(error.message)
-        return { error }
+        if (signUpError) {
+          const message = extractErrorMessage(signUpError)
+          setError(message)
+          return { error: message }
+        }
+
+        return { error: null, data }
+      } catch (err: unknown) {
+        const message = extractErrorMessage(err)
+        setError(message)
+        return { error: message }
       }
-      
-      return { error: null, data }
-    } catch (err: unknown) {
-      const message = err && typeof err === 'object' && 'message' in err ? (err as { message?: string }).message || 'Sign up failed' : 'Sign up failed'
-      setError(message)
-      return { error: message }
-    }
-  }
+    },
+    [clearError],
+  )
 
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     clearError()
     try {
-      await supabase.auth.signOut()
+      const { error: signOutError } = await supabase.auth.signOut()
+      if (signOutError) {
+        setError(extractErrorMessage(signOutError))
+        return
+      }
+      queryClient.clear()
     } catch (err: unknown) {
-      const message = err && typeof err === 'object' && 'message' in err ? (err as { message?: string }).message || 'Sign out failed' : 'Sign out failed'
-      setError(message)
+      setError(extractErrorMessage(err))
     }
-  }
+  }, [clearError, queryClient])
 
-  const value = {
+  const value: AuthContextType = {
     user,
     session,
     loading,

@@ -1,8 +1,16 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 
-type Theme = 'dark' | 'light' | 'system'
+export type Theme = 'dark' | 'light' | 'system'
+export type ResolvedTheme = 'dark' | 'light'
 
 type ThemeProviderProps = {
   children: React.ReactNode
@@ -11,116 +19,87 @@ type ThemeProviderProps = {
 
 type ThemeProviderState = {
   theme: Theme
+  resolvedTheme: ResolvedTheme
   setTheme: (theme: Theme) => void
 }
 
 const ThemeProviderContext = createContext<ThemeProviderState | undefined>(undefined)
 
+function isTheme(value: unknown): value is Theme {
+  return value === 'light' || value === 'dark' || value === 'system'
+}
+
 export function ThemeProvider({
   children,
   defaultTheme = 'system',
 }: ThemeProviderProps) {
-  const [theme, setTheme] = useState<Theme>(defaultTheme)
+  const [theme, setThemeState] = useState<Theme>(defaultTheme)
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>('light')
   const [mounted, setMounted] = useState(false)
 
-  // Function to update the theme
-  const applyTheme = (newTheme: Theme) => {
-    const root = document.documentElement
-    const isDark = 
-      newTheme === 'dark' || 
-      (newTheme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-
-    // Remove old classes
-    root.classList.remove('light', 'dark')
-    
-    // Add appropriate class
-    root.classList.add(isDark ? 'dark' : 'light')
-    
-    // Store the theme preference
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('theme', newTheme)
-    }
-  }
-
-  // Set the theme after the component is mounted to avoid hydration mismatch
+  // Read the stored preference after mount to avoid hydration mismatches.
   useEffect(() => {
+    const storedTheme = localStorage.getItem('theme')
+    if (isTheme(storedTheme)) {
+      setThemeState(storedTheme)
+    }
     setMounted(true)
-    
-    // Get stored theme from localStorage
-    const storedTheme = localStorage.getItem('theme') as Theme | null
-    if (storedTheme && (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system')) {
-      setTheme(storedTheme)
-      applyTheme(storedTheme)
-    } else {
-      // No stored theme, use default
-      setTheme(defaultTheme)
-      applyTheme(defaultTheme)
-    }
-  }, [defaultTheme])
+  }, [])
 
-  // Update the theme when it changes
-  useEffect(() => {
-    if (mounted) {
-      applyTheme(theme)
-    }
-  }, [theme, mounted])
-
-  // Listen for system theme changes
+  // Apply the theme class and keep it in sync with the system preference.
   useEffect(() => {
     if (!mounted) return
-    
+
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-    
-    const handleChange = () => {
+
+    const applyTheme = () => {
+      const isDark =
+        theme === 'dark' || (theme === 'system' && mediaQuery.matches)
+      const root = document.documentElement
+      root.classList.remove('light', 'dark')
+      root.classList.add(isDark ? 'dark' : 'light')
+      setResolvedTheme(isDark ? 'dark' : 'light')
+    }
+
+    applyTheme()
+    try {
+      localStorage.setItem('theme', theme)
+    } catch {
+      // Storage can be unavailable (private mode / quota); ignore.
+    }
+
+    const handleSystemChange = () => {
       if (theme === 'system') {
-        applyTheme('system')
+        applyTheme()
       }
     }
-    
-    mediaQuery.addEventListener('change', handleChange)
-    return () => mediaQuery.removeEventListener('change', handleChange)
+
+    mediaQuery.addEventListener('change', handleSystemChange)
+    return () => mediaQuery.removeEventListener('change', handleSystemChange)
   }, [theme, mounted])
 
-  // Listen for theme changes from the ThemeToggle component
+  // Sync theme changes made in other tabs.
   useEffect(() => {
-    if (!mounted) return
-    
-    const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'theme' && e.newValue) {
-        setTheme(e.newValue as Theme)
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key === 'theme' && isTheme(event.newValue)) {
+        setThemeState(event.newValue)
       }
     }
-    
+
     window.addEventListener('storage', handleStorageChange)
-    
-    // Also check for direct localStorage changes
-    const checkTheme = () => {
-      const storedTheme = localStorage.getItem('theme') as Theme | null
-      if (storedTheme && storedTheme !== theme) {
-        setTheme(storedTheme)
-      }
-    }
-    
-    // Check periodically (throttled)
-    const interval = setInterval(checkTheme, 1000)
-    
-    return () => {
-      window.removeEventListener('storage', handleStorageChange)
-      clearInterval(interval)
-    }
-  }, [mounted, theme, setTheme])
+    return () => window.removeEventListener('storage', handleStorageChange)
+  }, [])
 
-  const value = {
-    theme,
-    setTheme: (newTheme: Theme) => {
-      setTheme(newTheme)
+  const setTheme = useCallback((nextTheme: Theme) => {
+    if (isTheme(nextTheme)) {
+      setThemeState(nextTheme)
     }
-  }
+  }, [])
 
-  // Don't render anything until mounted to prevent hydration mismatch
-  if (!mounted) {
-    return <>{children}</>
-  }
+  const value = useMemo(
+    () => ({ theme, resolvedTheme, setTheme }),
+    [theme, resolvedTheme, setTheme],
+  )
 
   return (
     <ThemeProviderContext.Provider value={value}>

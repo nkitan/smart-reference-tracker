@@ -27,11 +27,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+    this.setState({ errorInfo })
     // Log the error to our logging service
-    Logger.error('Error caught by ErrorBoundary', { 
-      error: error.toString(), 
+    Logger.error('Error caught by ErrorBoundary', {
+      error: error.toString(),
       stack: error.stack,
-      componentStack: errorInfo.componentStack
+      componentStack: errorInfo.componentStack,
     })
   }
 

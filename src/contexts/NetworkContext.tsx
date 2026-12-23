@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 
 interface NetworkContextType {
   isOnline: boolean
@@ -11,62 +11,76 @@ const NetworkContext = createContext<NetworkContextType | undefined>(undefined)
 
 export function NetworkProvider({ children }: { children: React.ReactNode }) {
   const [isOnline, setIsOnline] = useState(true)
-  const [lastOnlineAt, setLastOnlineAt] = useState<Date | null>(new Date())
+  const [lastOnlineAt, setLastOnlineAt] = useState<Date | null>(null)
+  const isOnlineRef = useRef(true)
+  const lastOnlineRef = useRef<Date | null>(null)
 
   useEffect(() => {
-    // Set up online/offline event listeners
-    const handleOnline = () => {
-      setIsOnline(true)
-      setLastOnlineAt(new Date())
-    }
-    const handleOffline = () => setIsOnline(false)
-
-    // Initialize with current online status
+    let cancelled = false
+    lastOnlineRef.current = new Date()
+    isOnlineRef.current = navigator.onLine
     setIsOnline(navigator.onLine)
-    
-    // Check connection by making a lightweight request periodically
-    const checkConnection = async () => {
-      try {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 5000)
-        
-        const response = await fetch('/api/health', {
-          method: 'HEAD',
-          signal: controller.signal,
-          headers: {
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            'Pragma': 'no-cache',
-            'Expires': '0',
-          },
-        })
-        
-        clearTimeout(timeoutId)
-        
-        if (response.ok && !isOnline) {
-          setIsOnline(true)
-          setLastOnlineAt(new Date())
-        }
-  } catch {
-        if (isOnline) {
-          setIsOnline(false)
-        }
+    if (navigator.onLine) {
+      setLastOnlineAt(lastOnlineRef.current)
+    }
+
+    const updateOnlineStatus = (online: boolean) => {
+      if (cancelled || isOnlineRef.current === online) return
+      isOnlineRef.current = online
+      setIsOnline(online)
+      if (online) {
+        const now = new Date()
+        lastOnlineRef.current = now
+        setLastOnlineAt(now)
+      } else {
+        setLastOnlineAt(lastOnlineRef.current)
       }
     }
 
-    // Add event listeners
+    const handleOnline = () => updateOnlineStatus(true)
+    const handleOffline = () => updateOnlineStatus(false)
+
+    const checkConnection = async () => {
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 5000)
+
+      try {
+        const response = await fetch('/api/health', {
+          method: 'HEAD',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (response.ok) {
+          lastOnlineRef.current = new Date()
+          updateOnlineStatus(true)
+        } else {
+          updateOnlineStatus(false)
+        }
+      } catch {
+        updateOnlineStatus(false)
+      } finally {
+        clearTimeout(timeoutId)
+      }
+    }
+
     window.addEventListener('online', handleOnline)
     window.addEventListener('offline', handleOffline)
-    
-    // Run periodic check (every 30 seconds)
-    const intervalId = setInterval(checkConnection, 30000)
 
-    // Cleanup on unmount
+    if (navigator.onLine) {
+      void checkConnection()
+    }
+
+    const intervalId = setInterval(() => {
+      void checkConnection()
+    }, 30000)
+
     return () => {
+      cancelled = true
       window.removeEventListener('online', handleOnline)
       window.removeEventListener('offline', handleOffline)
       clearInterval(intervalId)
     }
-  }, [isOnline])
+  }, [])
 
   return (
     <NetworkContext.Provider value={{ isOnline, lastOnlineAt }}>

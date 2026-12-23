@@ -75,6 +75,7 @@ export function SearchBar({ onSearch, onFilterChange }: SearchBarProps) {
     { value: 'SENT', label: 'Sent' },
     { value: 'SEEN', label: 'Seen' },
     { value: 'ACKNOWLEDGED', label: 'Acknowledged' },
+    { value: 'COMPLETE', label: 'Complete' },
   ];
   
   return (

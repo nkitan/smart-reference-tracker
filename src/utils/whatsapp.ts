@@ -1,15 +1,47 @@
 /**
+ * WhatsApp helpers for formatting patient reference messages and opening
+ * wa.me links. Keeping URL construction pure makes it straightforward to test.
+ */
+
+export interface WhatsAppUrlResult {
+  url?: string
+  error?: string
+}
+
+export interface OpenWhatsAppResult extends WhatsAppUrlResult {
+  ok: boolean
+}
+
+/**
+ * Normalizes a phone number into E.164-like form ("+<digits>") or returns
+ * null when the input is empty or not a plausible international number.
+ *
+ * Accepts common separators (spaces, dashes, dots, parentheses) and an
+ * optional leading plus sign. WhatsApp requires 8-15 digits.
+ */
+export function normalizePhoneNumber(phoneNumber: string): string | null {
+  if (typeof phoneNumber !== 'string') return null
+  const compact = phoneNumber.trim().replace(/[\s().-]/g, '')
+  if (!/^\+?\d+$/.test(compact)) return null
+  const digits = compact.replace(/^\+/, '')
+  if (digits.length < 8 || digits.length > 15) return null
+  return `+${digits}`
+}
+
+/**
+ * Sanitizes user-supplied text so it cannot break WhatsApp markdown or inject
+ * unexpected line breaks into a pre-formatted message.
+ */
+export function sanitizeWhatsAppText(input: string): string {
+  return input
+    .replace(/[*_~`]/g, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+}
+
+/**
  * Formats a WhatsApp message with patient and reference details
  * for doctors to quickly communicate about patient references.
- * 
- * @param patientName - The name of the patient
- * @param patientId - The patient's unique ID
- * @param provisionalDiagnosis - Initial diagnosis
- * @param admittedDept - Department where patient is currently admitted
- * @param reason - Reason for the reference
- * @param fromUserName - Name of the doctor making the reference
- * @param fromDepartment - Department of the referring doctor
- * @returns Formatted message string ready for WhatsApp
  */
 export function formatWhatsAppMessage(
   patientName: string,
@@ -18,129 +50,109 @@ export function formatWhatsAppMessage(
   admittedDept: string,
   reason: string,
   fromUserName: string,
-  fromDepartment: string
+  fromDepartment: string,
+  date: Date = new Date(),
 ): string {
-  // Get current date and time in locale format
-  const currentDateTime = new Date().toLocaleString();
-  
-  // Sanitize inputs to remove any problematic characters
-  const sanitize = (input: string): string => {
-    return input.replace(/[*_~`]/g, ''); // Remove WhatsApp formatting characters
-  };
-  
+  const currentDateTime = date.toLocaleString()
+
   return `🏥 *Medical Reference Alert*
 
 👤 *Patient Details:*
-• Name: ${sanitize(patientName)}
-• ID: ${sanitize(patientId)}
-• Current Department: ${sanitize(admittedDept)}
-• Provisional Diagnosis: ${sanitize(provisionalDiagnosis)}
+• Name: ${sanitizeWhatsAppText(patientName)}
+• ID: ${sanitizeWhatsAppText(patientId)}
+• Current Department: ${sanitizeWhatsAppText(admittedDept)}
+• Provisional Diagnosis: ${sanitizeWhatsAppText(provisionalDiagnosis)}
 
 📋 *Reference Details:*
-• Reason: ${sanitize(reason)}
-• Referred by: Dr. ${sanitize(fromUserName)} (${sanitize(fromDepartment)})
+• Reason: ${sanitizeWhatsAppText(reason)}
+• Referred by: Dr. ${sanitizeWhatsAppText(fromUserName)} (${sanitizeWhatsAppText(fromDepartment)})
 • Time: ${currentDateTime}
 
 Please review and respond as soon as possible.
 
-Thank you! 🙏`;
+Thank you! 🙏`
 }
 
 /**
  * Formats a WhatsApp message for contacting the on-call doctor
- * of a department. This is a simpler message focused on getting
- * help rather than sending a full reference.
- * 
- * @param userDoctorName - Name of the doctor making the request
- * @param userDepartment - Department of the requesting doctor
- * @param targetDepartment - Department being contacted
- * @returns Formatted message string ready for WhatsApp
+ * of a department.
  */
 export function formatOnCallMessage(
   userDoctorName: string,
   userDepartment: string,
-  targetDepartment: string
+  targetDepartment: string,
+  date: Date = new Date(),
 ): string {
-  // Get current date and time in locale format
-  const currentDateTime = new Date().toLocaleString();
-  
-  // Sanitize inputs to remove any problematic characters
-  const sanitize = (input: string): string => {
-    return input.replace(/[*_~`]/g, ''); // Remove WhatsApp formatting characters
-  };
-  
-  return `Hello, 
+  const currentDateTime = date.toLocaleString()
 
-I am Dr. ${sanitize(userDoctorName)} from the ${sanitize(userDepartment)} department.
+  return `Hello,
 
-I'm contacting you as the on-call doctor for ${sanitize(targetDepartment)} regarding a patient referral or consultation.
+I am Dr. ${sanitizeWhatsAppText(userDoctorName)} from the ${sanitizeWhatsAppText(userDepartment)} department.
+
+I'm contacting you as the on-call doctor for ${sanitizeWhatsAppText(targetDepartment)} regarding a patient referral or consultation.
 
 Date/Time: ${currentDateTime}
 
 Please let me know if you're available to discuss.
 
 Thank you,
-Dr. ${sanitize(userDoctorName)}`;
+Dr. ${sanitizeWhatsAppText(userDoctorName)}`
+}
+
+/**
+ * Builds and validates a wa.me URL without touching browser APIs.
+ */
+export function buildWhatsAppUrl(phoneNumber: string, message: string): WhatsAppUrlResult {
+  if (!phoneNumber || phoneNumber.trim() === '') {
+    return { error: 'Phone number is missing or invalid. Cannot open WhatsApp.' }
+  }
+
+  const normalized = normalizePhoneNumber(phoneNumber)
+  if (!normalized) {
+    return {
+      error:
+        'Phone number must contain 8 to 15 digits with an optional leading + sign.',
+    }
+  }
+
+  if (!message || message.trim() === '') {
+    return { error: 'Message content is missing. Cannot open WhatsApp.' }
+  }
+
+  // wa.me expects the number without a leading plus sign.
+  const waNumber = normalized.slice(1)
+  return {
+    url: `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`,
+  }
 }
 
 /**
  * Opens a WhatsApp chat with the specified phone number and pre-filled message.
- * 
- * @param phoneNumber - The recipient's phone number in international format (no + sign)
- * @param message - The message to be pre-filled in the WhatsApp chat
- * @returns True if the window was opened successfully, false otherwise
  */
-export function openWhatsApp(phoneNumber: string, message: string): boolean {
+export function openWhatsApp(phoneNumber: string, message: string): OpenWhatsAppResult {
+  const result = buildWhatsAppUrl(phoneNumber, message)
+  if (!result.url) {
+    return { ok: false, error: result.error }
+  }
+
   try {
-    // Validate phone number
-    if (!phoneNumber || phoneNumber.trim() === '') {
-      console.error('WhatsApp Error: Phone number is missing or invalid');
-      alert('Phone number is missing or invalid. Cannot open WhatsApp.');
-      return false;
+    if (typeof window === 'undefined' || typeof window.open !== 'function') {
+      return { ok: false, url: result.url, error: 'Unable to open a browser window.' }
     }
-    
-    // Clean phone number (remove spaces, dashes, parentheses, etc.)
-    const cleanedPhoneNumber = phoneNumber.replace(/[^0-9+]/g, '');
-    
-    if (cleanedPhoneNumber.length < 8) {
-      console.error('WhatsApp Error: Phone number too short:', cleanedPhoneNumber);
-      alert('Phone number appears to be too short. Please check the contact information.');
-      return false;
-    }
-    
-    // Make sure phone number is in correct format (remove + sign for wa.me)
-    const formattedPhoneNumber = cleanedPhoneNumber.startsWith('+') 
-      ? cleanedPhoneNumber.substring(1) 
-      : cleanedPhoneNumber;
-    
-    // Validate message
-    if (!message || message.trim() === '') {
-      console.error('WhatsApp Error: Message is empty');
-      alert('Message content is missing. Cannot open WhatsApp.');
-      return false;
-    }
-    
-    // Encode message for URL
-    const encodedMessage = encodeURIComponent(message);
-    
-    // Construct WhatsApp URL
-    const whatsappUrl = `https://wa.me/${formattedPhoneNumber}?text=${encodedMessage}`;
-    
-    console.log('Opening WhatsApp with URL:', whatsappUrl);
-    
-    // Open in new tab
-    const newWindow = window.open(whatsappUrl, '_blank');
-    
+
+    const newWindow = window.open(result.url, '_blank', 'noopener,noreferrer')
+
     if (!newWindow) {
-      console.error('WhatsApp Error: Failed to open new window');
-      alert('Unable to open WhatsApp. Please check your popup blocker settings.');
-      return false;
+      return {
+        ok: false,
+        url: result.url,
+        error: 'Unable to open WhatsApp. Please check your popup blocker settings.',
+      }
     }
-    
-    return true; // Window opened successfully
+
+    return { ok: true, url: result.url }
   } catch (error) {
-    console.error('Error opening WhatsApp:', error);
-    alert('An error occurred while trying to open WhatsApp.');
-    return false;
+    console.error('Error opening WhatsApp:', error)
+    return { ok: false, url: result.url, error: 'An error occurred while trying to open WhatsApp.' }
   }
 }

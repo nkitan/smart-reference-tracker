@@ -1,13 +1,17 @@
 'use client'
 
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
 
-// Available themes
-export type Theme = 'light' | 'dark' | 'system'
-
-// App settings interface
-interface AppSettings {
-  theme: Theme
+// App settings interface (theme is managed separately by ThemeProvider)
+export interface AppSettings {
   animationsEnabled: boolean
   notificationsEnabled: boolean
   autoRefreshEnabled: boolean
@@ -18,16 +22,43 @@ interface AppSettings {
 interface AppConfigContextType {
   settings: AppSettings
   updateSettings: (newSettings: Partial<AppSettings>) => void
-  isDarkMode: boolean
 }
 
 // Default settings
 const defaultSettings: AppSettings = {
-  theme: 'system',
   animationsEnabled: true,
   notificationsEnabled: true,
   autoRefreshEnabled: true,
   refreshInterval: 30,
+}
+
+const MIN_REFRESH_INTERVAL = 5
+const MAX_REFRESH_INTERVAL = 3600
+
+function sanitizeSettings(input: unknown): Partial<AppSettings> {
+  if (typeof input !== 'object' || input === null) return {}
+  const candidate = input as Record<string, unknown>
+  const result: Partial<AppSettings> = {}
+
+  if (typeof candidate.animationsEnabled === 'boolean') {
+    result.animationsEnabled = candidate.animationsEnabled
+  }
+  if (typeof candidate.notificationsEnabled === 'boolean') {
+    result.notificationsEnabled = candidate.notificationsEnabled
+  }
+  if (typeof candidate.autoRefreshEnabled === 'boolean') {
+    result.autoRefreshEnabled = candidate.autoRefreshEnabled
+  }
+  if (
+    typeof candidate.refreshInterval === 'number' &&
+    Number.isFinite(candidate.refreshInterval) &&
+    candidate.refreshInterval >= MIN_REFRESH_INTERVAL &&
+    candidate.refreshInterval <= MAX_REFRESH_INTERVAL
+  ) {
+    result.refreshInterval = Math.round(candidate.refreshInterval)
+  }
+
+  return result
 }
 
 // Create context
@@ -35,68 +66,43 @@ const AppConfigContext = createContext<AppConfigContextType | undefined>(undefin
 
 // Provider component
 export function AppConfigProvider({ children }: { children: ReactNode }) {
-  // State for settings
   const [settings, setSettings] = useState<AppSettings>(defaultSettings)
-  const [isDarkMode, setIsDarkMode] = useState(false)
-  
+  const [hydrated, setHydrated] = useState(false)
+
   // Load settings from localStorage on mount
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    try {
       const storedSettings = localStorage.getItem('appSettings')
       if (storedSettings) {
-        try {
-          const parsedSettings = JSON.parse(storedSettings)
-          setSettings(prev => ({ ...prev, ...parsedSettings }))
-        } catch (error) {
-          console.error('Failed to parse stored settings:', error)
-        }
+        const parsedSettings: unknown = JSON.parse(storedSettings)
+        const validSettings = sanitizeSettings(parsedSettings)
+        setSettings((prev) => ({ ...prev, ...validSettings }))
       }
+    } catch (error) {
+      console.error('Failed to parse stored settings:', error)
+    } finally {
+      setHydrated(true)
     }
   }, [])
-  
-  // Update settings
-  const updateSettings = (newSettings: Partial<AppSettings>) => {
-    setSettings(prev => {
-      const updated = { ...prev, ...newSettings }
-      
-      // Store in localStorage only on client side
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('appSettings', JSON.stringify(updated))
-      }
-      
-      return updated
-    })
-  }
-  
-  // Handle theme changes and system preference
+
   useEffect(() => {
-    const handleThemeChange = () => {
-      if (settings.theme === 'system') {
-        const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-        setIsDarkMode(systemPrefersDark)
-        document.documentElement.classList.toggle('dark', systemPrefersDark)
-      } else {
-        const isDark = settings.theme === 'dark'
-        setIsDarkMode(isDark)
-        document.documentElement.classList.toggle('dark', isDark)
-      }
+    if (!hydrated) return
+    try {
+      localStorage.setItem('appSettings', JSON.stringify(settings))
+    } catch (error) {
+      console.error('Failed to store app settings:', error)
     }
-    
-    // Initial setup
-    handleThemeChange()
-    
-    // Listen for system preference changes
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-    mediaQuery.addEventListener('change', handleThemeChange)
-    
-    return () => mediaQuery.removeEventListener('change', handleThemeChange)
-  }, [settings.theme])
-  
-  return (
-    <AppConfigContext.Provider value={{ settings, updateSettings, isDarkMode }}>
-      {children}
-    </AppConfigContext.Provider>
-  )
+  }, [settings, hydrated])
+
+  // Update settings
+  const updateSettings = useCallback((newSettings: Partial<AppSettings>) => {
+    const validSettings = sanitizeSettings(newSettings)
+    setSettings((prev) => ({ ...prev, ...validSettings }))
+  }, [])
+
+  const value = useMemo(() => ({ settings, updateSettings }), [settings, updateSettings])
+
+  return <AppConfigContext.Provider value={value}>{children}</AppConfigContext.Provider>
 }
 
 // Hook for using the context

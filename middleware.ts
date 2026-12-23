@@ -1,98 +1,67 @@
 import { createServerClient } from '@supabase/ssr'
-import { NextResponse } from 'next/server'
-import type { NextRequest } from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 
-export async function middleware(req: NextRequest) {
-  let res = NextResponse.next({
-    request: {
-      headers: req.headers,
+const PUBLIC_API_PATHS = new Set(['/api/health', '/api/log'])
+
+export async function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl
+
+  // Health checks and error logging must remain reachable without a session.
+  if (PUBLIC_API_PATHS.has(pathname)) {
+    return NextResponse.next()
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return NextResponse.json(
+      { error: 'Server configuration error: Supabase environment variables are missing' },
+      { status: 500 },
+    )
+  }
+
+  let response = NextResponse.next({ request })
+
+  const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll()
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
+        response = NextResponse.next({ request })
+        cookiesToSet.forEach(({ name, value, options }) =>
+          response.cookies.set(name, value, options),
+        )
+      },
     },
   })
-
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        get(name: string) {
-          return req.cookies.get(name)?.value
-        },
-        set(name: string, value: string, options: any) {
-          req.cookies.set({
-            name,
-            value,
-            ...options,
-          })
-          res = NextResponse.next({
-            request: {
-              headers: req.headers,
-            },
-          })
-          res.cookies.set({
-            name,
-            value,
-            ...options,
-          })
-        },
-        remove(name: string, options: any) {
-          req.cookies.set({
-            name,
-            value: '',
-            ...options,
-          })
-          res = NextResponse.next({
-            request: {
-              headers: req.headers,
-            },
-          })
-          res.cookies.set({
-            name,
-            value: '',
-            ...options,
-          })
-        },
-      },
-    }
-  )
 
   const {
     data: { user },
   } = await supabase.auth.getUser()
 
   // If user is signed in and tries to access login or register page, redirect to dashboard
-  if (user && (req.nextUrl.pathname === '/login' || req.nextUrl.pathname === '/register')) {
-    return NextResponse.redirect(new URL('/dashboard', req.url))
+  if (user && (pathname === '/login' || pathname === '/register')) {
+    return NextResponse.redirect(new URL('/dashboard', request.url))
   }
 
-  // Define protected routes that require authentication
-  const protectedRoutes = [
-    '/dashboard',
-    '/api/',
-    // Add other protected routes here
-  ]
+  const isApiRoute = pathname.startsWith('/api/')
+  const isProtectedRoute = pathname.startsWith('/dashboard') || isApiRoute
 
-  // Check if the current path is a protected route
-  const isProtectedRoute = protectedRoutes.some(route => 
-    req.nextUrl.pathname === route || req.nextUrl.pathname.startsWith(route)
-  )
-
-  // If user is not signed in and tries to access protected routes, redirect to login
   if (!user && isProtectedRoute) {
-    const redirectUrl = new URL('/login', req.url)
-    // Add the original URL as a parameter to redirect back after login
-    redirectUrl.searchParams.set('redirect', req.nextUrl.pathname)
+    if (isApiRoute) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+
+    const redirectUrl = new URL('/login', request.url)
+    redirectUrl.searchParams.set('redirect', pathname)
     return NextResponse.redirect(redirectUrl)
   }
 
-  return res
+  return response
 }
 
 export const config = {
-  matcher: [
-    '/dashboard/:path*',
-    '/api/:path*',
-    '/login',
-    '/register',
-    '/',
-  ]
+  matcher: ['/dashboard/:path*', '/api/:path*', '/login', '/register'],
 }

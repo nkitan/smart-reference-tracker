@@ -11,31 +11,37 @@ export enum LogLevel {
 }
 
 // Interface for log entries
-interface LogEntry {
-  timestamp: string;
-  level: LogLevel;
-  message: string;
-  data?: unknown;
+export interface LogEntry {
+  timestamp: string
+  level: LogLevel
+  message: string
+  data?: unknown
   context?: {
-    url: string;
-    userId?: string;
-    sessionId?: string;
-  };
+    url: string
+    userId?: string
+    sessionId?: string
+  }
 }
 
 // Maximum number of logs to keep in memory
-const MAX_LOGS = 100;
+const MAX_LOGS = 100
 
 // In-memory log storage
-let logHistory: LogEntry[] = [];
+let logHistory: LogEntry[] = []
+
+function normalizeLogData(data: unknown): unknown {
+  if (data instanceof Error) {
+    return {
+      name: data.name,
+      message: data.message,
+      stack: data.stack,
+    }
+  }
+  return data
+}
 
 /**
  * Add a log entry
- * @param level - The log level
- * @param message - The log message
- * @param data - Optional data to include with the log
- * @param userId - Optional user ID
- * @param sessionId - Optional session ID
  */
 function addLog(
   level: LogLevel,
@@ -44,86 +50,92 @@ function addLog(
   userId?: string,
   sessionId?: string,
 ): void {
-  // Create log entry
+  const normalizedData = normalizeLogData(data)
   const logEntry: LogEntry = {
     timestamp: new Date().toISOString(),
     level,
     message,
-    data,
+    data: normalizedData,
     context: {
       url: typeof window !== 'undefined' ? window.location.href : '',
       userId,
       sessionId,
     },
-  };
-  
+  }
+
   // Add to history (and limit size)
-  logHistory = [logEntry, ...logHistory].slice(0, MAX_LOGS);
-  
+  logHistory = [logEntry, ...logHistory].slice(0, MAX_LOGS)
+
   // Output to console
   switch (level) {
     case LogLevel.DEBUG:
-      console.debug(message, data);
-      break;
+      console.debug(message, normalizedData)
+      break
     case LogLevel.INFO:
-      console.info(message, data);
-      break;
+      console.info(message, normalizedData)
+      break
     case LogLevel.WARN:
-      console.warn(message, data);
-      break;
+      console.warn(message, normalizedData)
+      break
     case LogLevel.ERROR:
-      console.error(message, data);
-      break;
+      console.error(message, normalizedData)
+      break
   }
-  
-  // For error level, we could send to a backend service
-  if (level === LogLevel.ERROR && process.env.NODE_ENV === 'production') {
-    sendErrorToServer(logEntry).catch(console.error);
+
+  // For error level, send to the server logging endpoint in production
+  if (
+    level === LogLevel.ERROR &&
+    process.env.NODE_ENV === 'production' &&
+    typeof window !== 'undefined'
+  ) {
+    void sendErrorToServer(logEntry)
   }
 }
 
 /**
  * Send error to server for tracking
- * @param logEntry - The log entry to send
  */
 async function sendErrorToServer(logEntry: LogEntry): Promise<void> {
   try {
-    await fetch('/api/log', {
+    const response = await fetch('/api/log', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(logEntry),
-    });
+      keepalive: true,
+    })
+    if (!response.ok) {
+      console.error('Failed to send error to server:', response.status)
+    }
   } catch (error) {
     // Silent fail for logging service
-    console.error('Failed to send error to server:', error);
+    console.error('Failed to send error to server:', error)
   }
 }
 
 /**
  * Get the current log history
- * @returns Array of log entries
  */
 export function getLogHistory(): LogEntry[] {
-  return [...logHistory];
+  return [...logHistory]
 }
 
 /**
  * Clear the log history
  */
 export function clearLogHistory(): void {
-  logHistory = [];
+  logHistory = []
 }
 
 // Export log functions
 export const Logger = {
-  debug: (message: string, data?: unknown, userId?: string, sessionId?: string) => 
+  debug: (message: string, data?: unknown, userId?: string, sessionId?: string) =>
     addLog(LogLevel.DEBUG, message, data, userId, sessionId),
-  info: (message: string, data?: unknown, userId?: string, sessionId?: string) => 
+  info: (message: string, data?: unknown, userId?: string, sessionId?: string) =>
     addLog(LogLevel.INFO, message, data, userId, sessionId),
-  warn: (message: string, data?: unknown, userId?: string, sessionId?: string) => 
+  warn: (message: string, data?: unknown, userId?: string, sessionId?: string) =>
     addLog(LogLevel.WARN, message, data, userId, sessionId),
-  error: (message: string, error?: unknown, userId?: string, sessionId?: string) => 
+  error: (message: string, error?: unknown, userId?: string, sessionId?: string) =>
     addLog(LogLevel.ERROR, message, error, userId, sessionId),
   getHistory: getLogHistory,
   clear: clearLogHistory,
-};
+}
