@@ -55,7 +55,7 @@ We use GitHub issues to track public bugs. Report a bug by [opening a new issue]
 
 1. Clone your fork of the repository
 2. Install dependencies: `npm install`
-3. Copy `.env.example` to `.env.local` and fill in your Supabase credentials
+3. Copy `env.example` to `.env.local` and fill in your Supabase credentials
 4. Set up the database using the SQL script in `sql/setup.sql`
 5. Start the development server: `npm run dev`
 

@@ -47,14 +47,14 @@ A secure, real-time web application for hospital doctors to send, receive, and t
 ### ⚠️ Important: Environment & Secrets
 
 - **Never commit your real `.env.local` or any secrets to GitHub.**
-- Only share `.env.example` (template) for documentation.
+- Only share `env.example` (template) for documentation.
 - Before publishing, double-check your repo for any secrets or sensitive info.
 
 ### ✅ Final Checklist Before Publishing
 
 - [x] No `.env.local` or secrets in the repo
 - [x] No local logs, temp files, or `node_modules`
-- [x] Only essential documentation (`README.md`, `.env.example`, `DEPLOYMENT.md`)
+- [x] Only essential documentation (`README.md`, `env.example`, `DEPLOYMENT.md`)
 - [x] Source code is clean and production-ready
 - [x] All unnecessary files removed
 
@@ -69,7 +69,7 @@ npm install
 ### 2. Environment Setup
 
 ```bash
-cp .env.example .env.local
+cp env.example .env.local
 ```
 
 Edit `.env.local` with your Supabase credentials:
